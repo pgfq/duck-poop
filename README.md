@@ -11,11 +11,7 @@
 - 或直接用 Godot 打开本项目文件夹，按 F5 运行
 
 ### macOS
-- 终端里给脚本加执行权限后双击 `启动桌宠.command`：
-  ```bash
-  chmod +x 启动桌宠.command
-  ```
-  脚本会自动在常见位置找 Godot；也可通过环境变量指定：
+- 双击 `启动桌宠.command`（仓库已带可执行权限；若手动拷贝后丢失权限，终端执行 `chmod +x 启动桌宠.command` 即可）。脚本会自动在常见位置找 Godot；也可通过环境变量指定：
   ```bash
   GODOT_PATH=/你的路径/Godot bash 启动桌宠.command
   ```
