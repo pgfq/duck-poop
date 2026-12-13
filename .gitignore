@@ -1,0 +1,21 @@
+# Godot 4 缓存与导入产物（首次打开项目会自动重新生成）
+.godot/
+
+# 操作系统生成文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 设计/源素材中间文件（如需保留请把对应行删掉）
+*.psd
+*.xcf
+*.kra
+*.ase
+*.aseprite
+
+# 导出产物与日志（源码仓库不包含可执行文件）
+*.exe
+*.app/
+*.dmg
+*.log
+export_presets.cfg

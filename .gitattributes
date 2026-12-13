@@ -1,0 +1,8 @@
+# 强制 LF 换行，避免 Windows 提交时把 macOS 脚本转成 CRLF 导致无法执行
+* text=auto eol=lf
+
+# 二进制资源不做换行转换
+*.png binary
+*.mp3 binary
+*.import text eol=lf
+*.uid text eol=lf
