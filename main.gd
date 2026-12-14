@@ -10,6 +10,8 @@ extends Node
 
 var quack_sound: AudioStream       # 鸭子叫声
 var audio_player: AudioStreamPlayer
+var poop_sound: AudioStream        # 拉便便音效
+var poop_audio_player: AudioStreamPlayer
 var duck_texture: Texture2D       # 身体（无脚）
 var duck_foot_l_tex: Texture2D    # 左脚
 var duck_foot_r_tex: Texture2D    # 右脚
@@ -65,6 +67,12 @@ func _ready() -> void:
 	audio_player.stream = quack_sound
 	audio_player.bus = "Master"
 	add_child(audio_player)
+	# 拉便便音效：独立播放器，走 Master 总线，自动受静音开关控制
+	poop_sound = load("res://assets/poop_sfx.mp3")
+	poop_audio_player = AudioStreamPlayer.new()
+	poop_audio_player.stream = poop_sound
+	poop_audio_player.bus = "Master"
+	add_child(poop_audio_player)
 
 	# 身体层用补丁图：嘴部实心、脚洞用腹部色填实，脚摆动时不穿帮也无双影
 	duck_texture = load("res://assets/duck_body_patched_l.png")
@@ -343,6 +351,9 @@ func _process_poop(delta: float) -> void:
 		# 便便落在鸭子两脚中间、屁股正下方（鸭子窗口中心 x，向下约 60px 到脚的高度）
 		var drop_pos := Vector2(duck_pos.x, duck_pos.y + 60.0)
 		poop_system.spawn(drop_pos)
+		if poop_audio_player:
+			poop_audio_player.play()
+			print("[DuckPet] poop sfx played")
 		_reset_timer()
 		# 拉完后平滑走开一小步，避免站在便便上（与走路动画一致）
 		_start_walk_away()
