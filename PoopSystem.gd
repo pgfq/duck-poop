@@ -14,6 +14,8 @@ var poops: Array[Dictionary] = []
 var _host: Node
 var _poop_texture: Texture2D
 var _maggot_texture: Texture2D
+var _shovel_sound: AudioStream
+var _audio_player: AudioStreamPlayer
 var _demo_mode: bool = false
 var _fast_mode: bool = false
 
@@ -21,6 +23,12 @@ func _init(host: Node, poop_texture: Texture2D) -> void:
 	_host = host
 	_poop_texture = poop_texture
 	_maggot_texture = _make_maggot_texture()
+	# 铲便便音效：走 Master 总线，自动受控制面板静音开关控制
+	_shovel_sound = load("res://assets/shovel.mp3")
+	_audio_player = AudioStreamPlayer.new()
+	_audio_player.stream = _shovel_sound
+	_audio_player.bus = "Master"
+	_host.add_child(_audio_player)
 
 # 由主控制器同步运行模式（生蛆延迟依赖此模式）
 func configure_modes(demo: bool, fast: bool) -> void:
@@ -104,7 +112,9 @@ func _start_clean(data: Dictionary) -> void:
 	data["cleaning"] = true
 	data["anim_t"] = DuckConfig.CLEAN_ANIM_TIME
 	_spawn_shovel(data)
-	print("[DuckPet] clean by shovel")
+	if _audio_player:
+		_audio_player.play()
+	print("[DuckPet] clean by shovel + sfx")
 
 func _spawn_shovel(data: Dictionary) -> void:
 	var shovel := Sprite2D.new()
