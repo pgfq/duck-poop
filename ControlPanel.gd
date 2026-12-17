@@ -8,6 +8,7 @@ var handler: Node = null
 var btn_pause: Button
 var btn_fast: Button
 var btn_volume: Button
+var btn_fence: Button
 var btn_quit: Button
 var status_label: Label
 
@@ -19,7 +20,7 @@ func _init() -> void:
 
 func setup(h: Node, screen: Vector2i) -> void:
 	handler = h
-	size = Vector2i(210, 300)
+	size = Vector2i(210, 340)
 	# 放屏幕右上角（y 给足标题栏空间，避免标题栏超出屏幕）
 	position = Vector2i(screen.x - size.x - 8, 40)
 	var panel_color := Color(0.16, 0.19, 0.24, 1.0)
@@ -69,6 +70,10 @@ func setup(h: Node, screen: Vector2i) -> void:
 	btn_volume.pressed.connect(_on_volume)
 	root.add_child(btn_volume)
 
+	btn_fence = _make_button("框选拉屎范围")
+	btn_fence.pressed.connect(_on_fence)
+	root.add_child(btn_fence)
+
 	btn_quit = _make_button("退出")
 	btn_quit.pressed.connect(_on_quit)
 	root.add_child(btn_quit)
@@ -88,7 +93,18 @@ func _refresh() -> void:
 	btn_pause.text = "继续" if handler.paused else "暂停"
 	btn_fast.text = "加速：开 (拉屎/生蛆=1分钟)" if handler.fast_mode else "加速：关"
 	btn_volume.text = "静音：开" if handler.muted else "静音：关"
-	status_label.text = "状态：已暂停" if handler.paused else ("状态：加速中" if handler.fast_mode else "状态：正常")
+	var fence: FenceArea = handler.get("fence") as FenceArea
+	if fence != null:
+		if fence.selecting:
+			btn_fence.text = "取消框选（拖动鼠标）"
+		elif fence.has_area:
+			btn_fence.text = "清除围栏（已生效）"
+		else:
+			btn_fence.text = "框选拉屎范围"
+	var status: String = "已暂停" if handler.paused else ("加速中" if handler.fast_mode else "正常")
+	if fence != null and fence.has_area:
+		status += " · 围栏开"
+	status_label.text = "状态：" + status
 
 func _on_pause() -> void:
 	handler.call("toggle_pause")
@@ -100,6 +116,10 @@ func _on_fast() -> void:
 
 func _on_volume() -> void:
 	handler.call("toggle_volume")
+	_refresh()
+
+func _on_fence() -> void:
+	handler.call("toggle_fence")
 	_refresh()
 
 func _on_quit() -> void:

@@ -31,6 +31,7 @@ var walk_away_t: float = 0.0
 var struggle_t: float = 0.0           # 点击挣扎动画剩余时间
 
 var poop_system: PoopSystem = null   # 便便系统：生成/生蛆/清理
+var fence: FenceArea = null          # 围栏系统：框选范围/铺栅栏/框内拉屎目标
 
 var timer_next_poop: float = 0.0
 var walk_target: Vector2 = Vector2.ZERO
@@ -82,11 +83,20 @@ func _ready() -> void:
 	poop_system = PoopSystem.new(self, load("res://assets/poop_final_s.png"))
 	poop_system.configure_modes(demo_mode, fast_mode)
 	poop_system.poop_removed.connect(_on_poop_removed)
+	# 围栏系统：框选拉屎范围（_ctrl 面板按钮切换）
+	fence = FenceArea.new(self)
+	fence.area_selected.connect(_on_fence_area_selected)
+	fence.area_cleared.connect(_on_fence_area_cleared)
 
 	var screen := DisplayServer.screen_get_size()
+	# 统一缩放：按屏幕宽度算一次 ui_scale（占比一致），之后所有尺寸走 DuckConfig.s*
+	DuckConfig.configure(screen)
+	walk_speed = DuckConfig.s(walk_speed)
+	var ds: Vector2i = DuckConfig.duck_size()
+	var edge: float = DuckConfig.s(DuckConfig.EDGE_MARGIN)
 	duck_pos = Vector2(
-		randf_range(DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.x/2, screen.x - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.x/2),
-		randf_range(DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.y/2, screen.y - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.y/2)
+		randf_range(edge + ds.x/2, screen.x - edge - ds.x/2),
+		randf_range(edge + ds.y/2, screen.y - edge - ds.y/2)
 	)
 	# 用 deferred 避免 root 正在 set up children 时 add_child 失败
 	call_deferred("_setup_duck_window")
@@ -145,8 +155,8 @@ func _demo_capture_walk_frames() -> void:
 		return
 	# 放大 5 倍横向拼接（最近邻保像素感）
 	var scale := 5
-	var fw: int = DuckConfig.DUCK_SIZE.x * scale
-	var fh: int = DuckConfig.DUCK_SIZE.y * scale
+	var fw: int = DuckConfig.duck_size().x * scale
+	var fh: int = DuckConfig.duck_size().y * scale
 	var gap := 10
 	var canvas := Image.create(fw * frames.size() + gap * (frames.size()+1), fh + gap*2, false, Image.FORMAT_RGBA8)
 	canvas.fill(Color(0.12, 0.13, 0.17, 1.0))
@@ -201,6 +211,14 @@ func _demo_capture() -> void:
 			print("[DuckPet] panel capture saved")
 
 func _process(delta: float) -> void:
+	# 框选期间：照常轮询鼠标（用于画选区），但冻结鸭子状态机；Esc 取消
+	if fence != null and fence.selecting:
+		input_poll.poll()
+		fence.poll_tick()   # 兜底：松开信号丢失时也能结束框选
+		if Input.is_key_pressed(KEY_ESCAPE):
+			fence.cancel_selection()
+			_refresh_panel()
+		return
 	if paused:
 		return
 	# 全局鼠标轮询（窗口设为穿透，事件不进窗口，故用 OS 全局状态读鼠标）
@@ -229,31 +247,40 @@ func _update_struggle(delta: float) -> void:
 	if struggle_t <= 0.0:
 		return
 	struggle_t -= delta
-	var center := Vector2(DuckConfig.DUCK_SIZE.x / 2.0, DuckConfig.DUCK_SIZE.y / 2.0)
+	var center := Vector2(DuckConfig.duck_size().x / 2.0, DuckConfig.duck_size().y / 2.0)
 	# 高频摆动，随时间衰减
 	var intensity: float = maxf(struggle_t, 0.0) / 0.5
 	var phase: float = (0.5 - maxf(struggle_t, 0.0)) * 40.0
-	var sw_l: float = sin(phase) * 7.5 * intensity
-	var sw_r: float = sin(phase + PI) * 7.5 * intensity
+	var sw_l: float = sin(phase) * 7.5 * intensity * DuckConfig.ui_scale
+	var sw_r: float = sin(phase + PI) * 7.5 * intensity * DuckConfig.ui_scale
 	if foot_l_sprite: foot_l_sprite.position = center + Vector2(sw_l, -absf(sw_l) * 0.6)
 	if foot_r_sprite: foot_r_sprite.position = center + Vector2(sw_r, -absf(sw_r) * 0.6)
 	if duck_sprite:
-		duck_sprite.position = center + Vector2(sin(phase * 0.7) * 2.25 * intensity, 0.0)
+		duck_sprite.position = center + Vector2(sin(phase * 0.7) * 2.25 * intensity * DuckConfig.ui_scale, 0.0)
 	if struggle_t <= 0.0:
 		_reset_legs()
 		if duck_sprite: duck_sprite.position = center
 
-# 鼠标轮询信号回调：按下瞬间，先看是否点到鸭子，再看是否点到便便
+# 鼠标轮询信号回调：框选期间全部转给围栏系统，否则处理鸭子/便便
 func _on_press_started(gp: Vector2) -> void:
+	if fence != null and fence.selecting:
+		fence.on_press(gp)
+		return
 	_on_duck_press(gp)
 	poop_system.try_press(gp)
 
-# 松开瞬间：结束拖拽
+# 松开瞬间：结束拖拽 / 结束框选
 func _on_press_ended(gp: Vector2) -> void:
+	if fence != null and fence.selecting:
+		fence.on_release(gp)
+		return
 	_on_duck_release(gp)
 
-# 按住期间每帧：若处于拖拽状态则移动鸭子
+# 按住期间每帧：框选则更新选区，否则拖拽鸭子
 func _on_mouse_held(gp: Vector2) -> void:
+	if fence != null and fence.selecting:
+		fence.on_hold(gp)
+		return
 	if duck_state == DuckState.DRAGGING:
 		_on_duck_motion(gp)
 
@@ -288,12 +315,55 @@ func toggle_volume() -> void:
 func quit_game() -> void:
 	get_tree().quit()
 
+# 围栏开关：未框选→进入框选；框选中→取消；已设围栏→清除
+func toggle_fence() -> void:
+	if fence == null:
+		return
+	if fence.selecting:
+		fence.cancel_selection()
+	elif fence.has_area:
+		fence.clear()
+	else:
+		# 丢弃「点按钮那一次」的按下/松开残留边沿，避免误触发框选结束
+		input_poll.reset()
+		fence.begin_selection()
+	_refresh_panel()
+
+func _on_fence_area_selected(_rect: Rect2) -> void:
+	# 框选完成后鸭子可能正在别的区域走路，重新取一个框内目标
+	if duck_state == DuckState.WALK:
+		walk_target = fence.random_target()
+	_refresh_panel()
+
+func _on_fence_area_cleared() -> void:
+	_refresh_panel()
+
+# 栅栏窗口最后创建、默认排在最上层。把它底下的角色窗口提到前面，
+# 让鸭子/便便盖住栅栏，避免半透明贴图重叠处出现正片叠底变暗。
+func _raise_actors_above_fence() -> void:
+	if fence == null or not fence.has_area:
+		return
+	# 依次提升：鸭子 → 已有便便 → 控制面板（控制面板保持最上，便于点击）
+	if is_instance_valid(duck_win):
+		DisplayServer.window_move_to_foreground(duck_win.get_window_id())
+	if poop_system != null:
+		for d in poop_system.poops:
+			var w: Window = d["window"]
+			if is_instance_valid(w):
+				DisplayServer.window_move_to_foreground(w.get_window_id())
+	if is_instance_valid(control_panel):
+		DisplayServer.window_move_to_foreground(control_panel.get_window_id())
+
+func _refresh_panel() -> void:
+	if is_instance_valid(control_panel):
+		control_panel.call("_refresh")
+
 func _process_idle(_delta: float) -> void:
 	timer_next_poop -= _delta
 	if duck_sprite:
 		# 呼吸：轻微缩放
 		var s: float = 1.0 + sin(Time.get_ticks_msec() / 500.0) * 0.015
-		duck_sprite.scale = Vector2(s, s)
+		duck_sprite.scale = Vector2(s, s) * DuckConfig.ui_scale
 	if timer_next_poop <= 0 and poop_system.count() < DuckConfig.POOP_MAX:
 		_start_walk()
 
@@ -322,22 +392,23 @@ func _process_walk(delta: float) -> void:
 
 # 行走：两脚交替前摆抬起 / 后撑落地，身体随步频轻微起伏
 func _animate_legs() -> void:
-	var center := Vector2(DuckConfig.DUCK_SIZE.x / 2.0, DuckConfig.DUCK_SIZE.y / 2.0)
+	var center := Vector2(DuckConfig.duck_size().x / 2.0, DuckConfig.duck_size().y / 2.0)
 	var swing_l: float = sin(walk_phase)
 	var swing_r: float = sin(walk_phase + PI)
 	# 前摆的脚抬起并前伸，后撑的脚留在原地
-	var lift_l: float = maxf(0.0, swing_l) * 4.5
-	var lift_r: float = maxf(0.0, swing_r) * 4.5
+	var u: float = DuckConfig.ui_scale
+	var lift_l: float = maxf(0.0, swing_l) * 4.5 * u
+	var lift_r: float = maxf(0.0, swing_r) * 4.5 * u
 	if foot_l_sprite:
-		foot_l_sprite.position = center + Vector2(swing_l * 4.5, -lift_l)
+		foot_l_sprite.position = center + Vector2(swing_l * 4.5 * u, -lift_l)
 	if foot_r_sprite:
-		foot_r_sprite.position = center + Vector2(swing_r * 4.5, -lift_r)
+		foot_r_sprite.position = center + Vector2(swing_r * 4.5 * u, -lift_r)
 	if duck_sprite:
 		# 身体随两步一循环轻微颠簸
-		duck_sprite.position = center + Vector2(0.0, -absf(sin(walk_phase)) * 2.25)
+		duck_sprite.position = center + Vector2(0.0, -absf(sin(walk_phase)) * 2.25 * u)
 
 func _reset_legs() -> void:
-	var center := Vector2(DuckConfig.DUCK_SIZE.x / 2.0, DuckConfig.DUCK_SIZE.y / 2.0)
+	var center := Vector2(DuckConfig.duck_size().x / 2.0, DuckConfig.duck_size().y / 2.0)
 	if foot_l_sprite: foot_l_sprite.position = center
 	if foot_r_sprite: foot_r_sprite.position = center
 	if duck_sprite: duck_sprite.position = center
@@ -346,10 +417,10 @@ func _process_poop(delta: float) -> void:
 	poop_anim_t -= delta
 	if duck_sprite:
 		var s: float = 1.0 - 0.06 * (1.0 - maxf(poop_anim_t, 0.0) / 0.5)
-		duck_sprite.scale = Vector2(s, s)
+		duck_sprite.scale = Vector2(s, s) * DuckConfig.ui_scale
 	if poop_anim_t <= 0:
 		# 便便落在鸭子两脚中间、屁股正下方（鸭子窗口中心 x，向下约 60px 到脚的高度）
-		var drop_pos := Vector2(duck_pos.x, duck_pos.y + 60.0)
+		var drop_pos := Vector2(duck_pos.x, duck_pos.y + DuckConfig.s(60.0))
 		poop_system.spawn(drop_pos)
 		if poop_audio_player:
 			poop_audio_player.play()
@@ -358,15 +429,24 @@ func _process_poop(delta: float) -> void:
 		# 拉完后平滑走开一小步，避免站在便便上（与走路动画一致）
 		_start_walk_away()
 		if duck_sprite:
-			duck_sprite.scale = Vector2.ONE
+			duck_sprite.scale = Vector2.ONE * DuckConfig.ui_scale
 
 # 拉完后平滑走开：0.45秒内走34px，双脚摆动，与去拉屎的走路动画一致
 func _start_walk_away() -> void:
 	var step_dir: float = 1.0 if duck_sprite == null or not duck_sprite.flip_h else -1.0
 	walk_away_start = duck_pos
+	var ds: Vector2i = DuckConfig.duck_size()
+	var edge: float = DuckConfig.s(DuckConfig.EDGE_MARGIN)
+	var screen := DisplayServer.screen_get_size()
+	# 走开的可活动左右边界：默认屏幕边缘；有围栏时收窄到围栏内，
+	# 保证鸭子拉完屎走开也不越出栅栏视觉范围（手动拖动不受此限）。
+	var lo: float = edge + ds.x / 2.0
+	var hi: float = screen.x - edge - ds.x / 2.0
+	if fence != null and fence.has_area:
+		lo = maxf(lo, fence.area.position.x + ds.x / 2.0)
+		hi = minf(hi, fence.area.end.x - ds.x / 2.0)
 	walk_away_target = Vector2(
-		clampf(duck_pos.x + step_dir * 51.0, DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.x/2.0,
-			DisplayServer.screen_get_size().x - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.x/2.0),
+		clampf(duck_pos.x + step_dir * DuckConfig.s(51.0), lo, hi),
 		duck_pos.y
 	)
 	walk_away_t = 0.0
@@ -401,10 +481,16 @@ func _reset_timer() -> void:
 
 func _start_walk() -> void:
 	var screen := DisplayServer.screen_get_size()
-	walk_target = Vector2(
-		randf_range(DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.x/2, screen.x - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.x/2),
-		randf_range(DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.y/2, screen.y - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.y/2)
-	)
+	var ds: Vector2i = DuckConfig.duck_size()
+	var edge: float = DuckConfig.s(DuckConfig.EDGE_MARGIN)
+	if fence != null and fence.has_area:
+		# 围栏模式：目标落在框内（已内缩，保证鸭身和便便都在框里）
+		walk_target = fence.random_target()
+	else:
+		walk_target = Vector2(
+			randf_range(edge + ds.x/2, screen.x - edge - ds.x/2),
+			randf_range(edge + ds.y/2, screen.y - edge - ds.y/2)
+		)
 	duck_state = DuckState.WALK
 	print("[DuckPet] walk -> ", walk_target)
 
@@ -415,7 +501,7 @@ func _start_poop() -> void:
 
 func _apply_duck_position() -> void:
 	if duck_win:
-		duck_win.position = Vector2i(int(duck_pos.x - DuckConfig.DUCK_SIZE.x/2), int(duck_pos.y - DuckConfig.DUCK_SIZE.y/2))
+		duck_win.position = Vector2i(int(duck_pos.x - DuckConfig.duck_size().x/2), int(duck_pos.y - DuckConfig.duck_size().y/2))
 
 # ---------- 鸭子窗口 ----------
 func _setup_duck_window() -> void:
@@ -423,36 +509,39 @@ func _setup_duck_window() -> void:
 	duck_win.borderless = true
 	duck_win.transparent = true
 	duck_win.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
-	duck_win.position = Vector2i(int(duck_pos.x - DuckConfig.DUCK_SIZE.x/2), int(duck_pos.y - DuckConfig.DUCK_SIZE.y/2))
-	duck_win.size = DuckConfig.DUCK_SIZE
+	duck_win.position = Vector2i(int(duck_pos.x - DuckConfig.duck_size().x/2), int(duck_pos.y - DuckConfig.duck_size().y/2))
+	duck_win.size = DuckConfig.duck_size()
 	get_tree().root.add_child(duck_win)
 
-	var center := Vector2(DuckConfig.DUCK_SIZE.x / 2.0, DuckConfig.DUCK_SIZE.y / 2.0)
+	var center := Vector2(DuckConfig.duck_size().x / 2.0, DuckConfig.duck_size().y / 2.0)
 	# 脚层在下，身体层在上（三层同尺寸透明画布，中心对齐即精确叠合）
 	foot_l_sprite = Sprite2D.new()
 	foot_l_sprite.texture = duck_foot_l_tex
 	foot_l_sprite.position = center
 	foot_l_sprite.centered = true
+	foot_l_sprite.scale = Vector2.ONE * DuckConfig.ui_scale
 	duck_win.add_child(foot_l_sprite)
 
 	foot_r_sprite = Sprite2D.new()
 	foot_r_sprite.texture = duck_foot_r_tex
 	foot_r_sprite.position = center
 	foot_r_sprite.centered = true
+	foot_r_sprite.scale = Vector2.ONE * DuckConfig.ui_scale
 	duck_win.add_child(foot_r_sprite)
 
 	duck_sprite = Sprite2D.new()
 	duck_sprite.texture = duck_texture
 	duck_sprite.position = center
 	duck_sprite.centered = true
+	duck_sprite.scale = Vector2.ONE * DuckConfig.ui_scale
 	duck_win.add_child(duck_sprite)
 
-	_set_window_region(duck_win, DuckConfig.DUCK_SIZE)
+	_set_window_region(duck_win, DuckConfig.duck_size())
 	# 等两帧让窗口布局完成，再设穿透区域
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if is_instance_valid(duck_win):
-		_set_window_region(duck_win, DuckConfig.DUCK_SIZE)
+		_set_window_region(duck_win, DuckConfig.duck_size())
 	print("[DuckPet] duck window ready id=", duck_win.get_window_id())
 
 func _set_window_region(w: Window, size: Vector2i) -> void:
@@ -473,7 +562,7 @@ func _on_duck_press(gp: Vector2) -> void:
 	if duck_win == null or not is_instance_valid(duck_win):
 		return
 	var wp: Vector2i = duck_win.position
-	var r := Rect2(wp.x, wp.y, DuckConfig.DUCK_SIZE.x, DuckConfig.DUCK_SIZE.y)
+	var r := Rect2(wp.x, wp.y, DuckConfig.duck_size().x, DuckConfig.duck_size().y)
 	if not r.has_point(gp):
 		return
 	if duck_state == DuckState.IDLE:
@@ -500,10 +589,12 @@ func _on_duck_release(gp: Vector2) -> void:
 
 func _clamp_duck_pos() -> void:
 	var screen := DisplayServer.screen_get_size()
-	duck_pos.x = clampf(duck_pos.x, DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.x/2, screen.x - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.x/2)
-	duck_pos.y = clampf(duck_pos.y, DuckConfig.EDGE_MARGIN + DuckConfig.DUCK_SIZE.y/2, screen.y - DuckConfig.EDGE_MARGIN - DuckConfig.DUCK_SIZE.y/2)
+	var ds: Vector2i = DuckConfig.duck_size()
+	var edge: float = DuckConfig.s(DuckConfig.EDGE_MARGIN)
+	duck_pos.x = clampf(duck_pos.x, edge + ds.x/2, screen.x - edge - ds.x/2)
+	duck_pos.y = clampf(duck_pos.y, edge + ds.y/2, screen.y - edge - ds.y/2)
 
 # 便便被清理移除后：复位鸭子身体缩放（沿用旧逻辑）
 func _on_poop_removed() -> void:
 	if duck_sprite:
-		duck_sprite.scale = Vector2.ONE
+		duck_sprite.scale = Vector2.ONE * DuckConfig.ui_scale

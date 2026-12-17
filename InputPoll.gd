@@ -14,6 +14,11 @@ signal mouse_held(gp: Vector2)      # 按住状态下每帧发出
 
 var _last_pressed: bool = false
 
+# 把轮询状态同步到当前物理按键状态，不发任何边沿信号。
+# 进入框选前调用：丢弃「点控制面板按钮那一次」残留的按下/松开。
+func reset() -> void:
+	_last_pressed = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+
 func poll() -> void:
 	var pressed: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	var gp: Vector2 = DisplayServer.mouse_get_position()

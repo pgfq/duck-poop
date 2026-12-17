@@ -47,13 +47,15 @@ func spawn(pos: Vector2) -> void:
 	w.transparent = true
 	w.transparent_bg = true
 	w.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
-	w.position = Vector2i(int(pos.x - DuckConfig.POOP_SIZE.x / 2), int(pos.y - DuckConfig.POOP_SIZE.y / 2))
-	w.size = DuckConfig.POOP_SIZE
+	var ps: Vector2i = DuckConfig.poop_size()
+	w.position = Vector2i(int(pos.x - ps.x / 2), int(pos.y - ps.y / 2))
+	w.size = ps
 	w.visible = false  # 先隐藏：新建原生窗口首帧会露出系统蓝白背景，等内容渲染好再显示
 
 	var sprite := Sprite2D.new()
 	sprite.texture = _poop_texture
-	sprite.position = Vector2(DuckConfig.POOP_SIZE.x / 2.0, DuckConfig.POOP_SIZE.y / 2.0)
+	sprite.position = Vector2(ps.x / 2.0, ps.y / 2.0)
+	sprite.scale = Vector2.ONE * DuckConfig.ui_scale
 	w.add_child(sprite)
 	_host.get_tree().root.add_child(w)
 
@@ -83,11 +85,13 @@ func update_maggots() -> void:
 		var born: float = d["born"]
 		var has: Array = d["maggots"]
 		var maggot_delay: float = 12.0 if _demo_mode else (60.0 if _fast_mode else DuckConfig.MAGGOT_TIME)
+		var ps: Vector2i = DuckConfig.poop_size()
 		if now - born >= maggot_delay and has.is_empty():
 			for i in range(3):
 				var m := Sprite2D.new()
 				m.texture = _maggot_texture
-				m.position = Vector2(DuckConfig.POOP_SIZE.x * 0.28 + i * (DuckConfig.POOP_SIZE.x * 0.22), DuckConfig.POOP_SIZE.y - 12)
+				m.scale = Vector2.ONE * DuckConfig.ui_scale
+				m.position = Vector2(ps.x * 0.28 + i * (ps.x * 0.22), ps.y - DuckConfig.s(12.0))
 				d["window"].add_child(m)
 				has.append(m)
 			d["maggots"] = has
@@ -95,7 +99,7 @@ func update_maggots() -> void:
 		if not has.is_empty():
 			for i in range(has.size()):
 				var m: Sprite2D = has[i]
-				m.position.x = DuckConfig.POOP_SIZE.x * 0.28 + i * (DuckConfig.POOP_SIZE.x * 0.22) + sin(now * 3.0 + i * 2.0) * 8.0
+				m.position.x = ps.x * 0.28 + i * (ps.x * 0.22) + sin(now * 3.0 + i * 2.0) * DuckConfig.s(8.0)
 
 # ---------- 点击清理 ----------
 func try_press(gp: Vector2) -> void:
@@ -103,7 +107,8 @@ func try_press(gp: Vector2) -> void:
 		if d["cleaning"]:
 			continue
 		var pw: Vector2i = d["window"].position
-		var r := Rect2(pw.x, pw.y, DuckConfig.POOP_SIZE.x, DuckConfig.POOP_SIZE.y)
+		var ps: Vector2i = DuckConfig.poop_size()
+		var r := Rect2(pw.x, pw.y, ps.x, ps.y)
 		if r.has_point(gp):
 			_start_clean(d)
 			return
@@ -127,7 +132,8 @@ func _spawn_shovel(data: Dictionary) -> void:
 		for x in range(18, 23):
 			img.set_pixel(x, y, Color(0.6, 0.4, 0.22, 1.0))
 	shovel.texture = ImageTexture.create_from_image(img)
-	shovel.position = Vector2(DuckConfig.POOP_SIZE.x / 2.0, -30)
+	shovel.scale = Vector2.ONE * DuckConfig.ui_scale
+	shovel.position = Vector2(DuckConfig.poop_size().x / 2.0, -DuckConfig.s(30.0))
 	data["window"].add_child(shovel)
 	data["shovel"] = shovel
 
@@ -140,9 +146,9 @@ func update_clean_anims(delta: float) -> void:
 		var t: float = 1.0 - maxf(d["anim_t"], 0.0) / DuckConfig.CLEAN_ANIM_TIME
 		var shovel: Sprite2D = d["shovel"]
 		if shovel:
-			shovel.position.y = -30 + 60.0 * sin(t * PI)
+			shovel.position.y = -DuckConfig.s(30.0) + DuckConfig.s(60.0) * sin(t * PI)
 			var sprite: Sprite2D = d["sprite"]
-			sprite.position.y = DuckConfig.POOP_SIZE.y / 2.0 + maxf(0.0, shovel.position.y - 10.0)
+			sprite.position.y = DuckConfig.poop_size().y / 2.0 + maxf(0.0, shovel.position.y - DuckConfig.s(10.0))
 		if d["anim_t"] <= 0:
 			to_remove.append(d)
 	for d in to_remove:
